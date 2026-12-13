@@ -1,0 +1,12 @@
+node_modules/
+dist/
+docs/
+.agents/
+.env*
+!.env.example
+private/
+*.csv
+*.log
+test-results/
+playwright-report/
+coverage/

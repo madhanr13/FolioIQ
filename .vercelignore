@@ -1,0 +1,7 @@
+.env*
+private
+.agents
+server
+tests
+test-results
+docs
