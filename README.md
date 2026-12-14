@@ -4,7 +4,9 @@ Personal investment accounting and market monitoring for Indian equities and ETF
 
 ![FolioIQ overview, synthetic account](docs/overview.png)
 
-[Dark theme](docs/dark.png) · [Mobile](docs/mobile.png) · [Implementation status](docs/IMPLEMENTATION_STATUS.md) · [Architecture](docs/ARCHITECTURE.md) · [Interview guide](docs/INTERNAL_WORKING.md) · [API](docs/API.md) · [Accounting](docs/FINANCIAL_CALCULATIONS.md)
+Preview from an isolated browser test account. All holdings, transactions, and amounts shown are synthetic.
+
+[Dark theme](docs/dark.png) · [Mobile](docs/mobile.png) · [Architecture and FIFO accounting](docs/ARCHITECTURE.md) · [CSV import guide](docs/CSV_IMPORT.md)
 
 ## What works
 
@@ -51,7 +53,7 @@ Official references: [limits](https://upstox.com/developer/api-documentation/rat
 
 ## Private records
 
-Use **Transactions → Import CSV** with the [CSV format](docs/API.md). The ledger preserves entry sequence while dates are missing. Verify dates and costs before clearing the review and price flags. A reported statement balance is separate from ledger cash. Enter an optional cash checkpoint before a trade to reconcile subsequent movements independently.
+Use **Transactions → Import CSV** with the [CSV format](docs/CSV_IMPORT.md). The ledger preserves entry sequence while dates are missing. Verify dates and costs before clearing the review and price flags. A reported statement balance is separate from ledger cash. Enter an optional cash checkpoint before a trade to reconcile subsequent movements independently.
 
 The one-time CLI reads `private/history.csv`, `private/statement.json` (`reported` plus optional `cashCheckpoint` with `sequence` and `before`) and `private/owner.json` (`email`, `password`). All are ignored. On an empty database only, `npm run import:private -- --create` can provision a local account and generate the credentials file. For an existing empty account supply matching credentials and run `npm run import:private`. The importer checks the password, refuses nonempty books and stores an import marker with the ledger. Repeating the command does not replay or replace corrections. Secure the generated login in a password manager and remove the local plaintext copy when no longer needed.
 
