@@ -1,6 +1,11 @@
 node_modules/
 dist/
-docs/
+/docs/*
+!/docs/ARCHITECTURE.md
+!/docs/CSV_IMPORT.md
+!/docs/overview.png
+!/docs/dark.png
+!/docs/mobile.png
 .agents/
 .env*
 !.env.example
