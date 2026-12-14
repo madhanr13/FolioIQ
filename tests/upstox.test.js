@@ -30,6 +30,11 @@ vi.mock("../server/models.js", () => ({
     find: () => ({
       lean: async () => [
         { key: "NSE:ABC", instrument: "NSE_EQ|123", name: "Test equity" },
+        {
+          key: "NSE:NIFTY50",
+          instrument: "NSE_INDEX|fixture",
+          name: "Nifty 50",
+        },
       ],
     }),
   },
@@ -51,13 +56,29 @@ const user = {
     ],
   },
 };
-function fixtures(status = 200) {
+function fixtures(status = 200, session = "NORMAL_OPEN") {
   const http = vi.fn(async (url, opts) => {
     if (url.includes("assets.upstox.com")) return Response.json([]);
     expect(opts.headers.Authorization).toBe("Bearer " + secret);
     if (status !== 200) return new Response(null, { status });
     if (url.includes("market/status"))
-      return Response.json({ data: { status: "NORMAL_OPEN" } });
+      return Response.json({ data: { status: session } });
+    if (url.includes("market-quote/ohlc"))
+      return Response.json({
+        data: {
+          x: {
+            instrument_token: "NSE_EQ|123",
+            live_ohlc: {
+              ts: Date.now() - 120000,
+              open: 10,
+              high: 15,
+              low: 9,
+              close: 12.5,
+              volume: 125,
+            },
+          },
+        },
+      });
     if (url.includes("historical-candle"))
       return Response.json({
         data: { candles: [["2025-04-01T09:15:00+05:30", 10, 20, 9, 12, 100]] },
@@ -68,7 +89,9 @@ function fixtures(status = 200) {
           instrument_token: "NSE_EQ|123",
           last_trade_time: String(Date.now() - 120000),
           last_price: 12,
-          ohlc: { close: 11 },
+          volume: 125,
+          ohlc: { close: 12 },
+          cp: 11,
         },
       },
     });
@@ -106,6 +129,9 @@ it("subscribes privately, falls back to REST, decodes ticks, updates gains and r
   const socket = sockets[0];
   expect(socket.opts.headers.Authorization).toBe("Bearer " + secret);
   socket.emit("open");
+  expect(socket.command.data.instrumentKeys).toContain("NSE_INDEX|fixture");
+  expect(market("test").quotes["NSE:ABC"].previous).toBe(11);
+  expect(market("test").socket).toBe("Connected");
   expect(socket.command.data.instrumentKeys).toContain("NSE_EQ|123");
   const packet = feedType
     .encode({
@@ -116,6 +142,7 @@ it("subscribes privately, falls back to REST, decodes ticks, updates gains and r
   const current = market("test");
   expect(current.status).toBe("Streaming");
   expect(current.freshness).toBe("Recent");
+  expect(current.quotes["NSE:ABC"].sessionBar).toBeFalsy();
   expect(current.sessions.NSE).toBe("NORMAL_OPEN");
   expect(JSON.stringify(current)).not.toContain(secret);
   expect(market("other").quotes).toEqual({});
@@ -126,11 +153,80 @@ it("subscribes privately, falls back to REST, decodes ticks, updates gains and r
   expect(market("test").status).toBe("Reconnecting");
   await vi.advanceTimersByTimeAsync(1600);
   expect(sockets).toHaveLength(2);
+  sockets[1].emit("open");
+  expect(sockets[1].command.data.instrumentKeys).toEqual(
+    socket.command.data.instrumentKeys,
+  );
   sockets[1].terminate();
   await vi.advanceTimersByTimeAsync(1700);
   expect(sockets).toHaveLength(2);
   await vi.advanceTimersByTimeAsync(900);
   expect(sockets).toHaveLength(3);
+  await vi.advanceTimersByTimeAsync(91000);
+  expect(market("test").freshness).toBe("Stale or cached");
+});
+it("does not present an after-hours LTPC snapshot as live trading", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-03-04T18:00:00+05:30"));
+  fixtures(200, "CLOSING_END");
+  await start(user, vi.fn());
+  sockets[0].emit("open");
+  sockets[0].emit(
+    "message",
+    feedType
+      .encode({
+        feeds: { "NSE_EQ|123": { ltpc: { ltp: 13, ltt: Date.now(), cp: 11 } } },
+      })
+      .finish(),
+  );
+  expect(market("test")).toMatchObject({
+    status: "Market closed",
+    socket: "Connected",
+    quotes: {
+      "NSE:ABC": {
+        price: 13,
+        previous: 11,
+        volume: 125,
+        sessionBar: { time: "2026-03-04", close: 12.5 },
+      },
+    },
+  });
+  const p = portfolio(user.book.transactions, market("test").quotes);
+  expect(p).toMatchObject({
+    holdingsChange: 10,
+    markedHoldings: 65,
+    unrealized: 15,
+  });
+  await vi.advanceTimersByTimeAsync(day);
+  expect(market("test").quotes["NSE:ABC"].sessionBar).toBeFalsy();
+});
+it("hydrates volume when a fresh stream snapshot arrives before REST", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-03-04T12:00:00+05:30"));
+  fixtures();
+  const time = Date.now();
+  const http = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url, opts) => {
+    if (url.endsWith("/status/NSE")) {
+      const socket = sockets[0];
+      socket.emit("open");
+      socket.emit(
+        "message",
+        feedType
+          .encode({
+            feeds: { "NSE_EQ|123": { ltpc: { ltp: 13, ltt: time, cp: 11 } } },
+          })
+          .finish(),
+      );
+    }
+    return http(url, opts);
+  });
+  await start(user, vi.fn());
+  expect(market("test").quotes["NSE:ABC"]).toMatchObject({
+    price: 13,
+    volume: 125,
+    volumeTime: time - 120000,
+  });
 });
 it("surfaces denied tokens without retrying them", async () => {
   vi.useFakeTimers();

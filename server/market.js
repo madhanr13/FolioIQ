@@ -14,11 +14,27 @@ const problems = {
   Reconnecting:
     "Stream interrupted. Retrying with backoff and using REST where available.",
 };
-const benchmark = {
-  key: "NIFTY",
-  instrument: "NSE_INDEX|Nifty 50",
-  name: "Nifty 50",
-};
+const benchmark = "NSE:NIFTY50";
+const closedCodes = new Set([
+  "CLOSING_END",
+  "NORMAL_CLOSE",
+  "CLOSED",
+  "AFTER_MARKET_CLOSE",
+  "FINAL_CLOSE",
+]);
+function observations(f) {
+  const today = ist().slice(0, 10);
+  return Object.fromEntries(
+    Object.entries(f.quotes).map(([key, q]) => {
+      const bar = f.bars?.get(q.instrument);
+      const sessionBar =
+        bar?.time === today && closedCodes.has(f.sessions[key.split(":")[0]])
+          ? bar
+          : null;
+      return [key, { ...q, sessionBar }];
+    }),
+  );
+}
 export function stop(owner) {
   const f = feeds.get(String(owner));
   if (f) {
@@ -30,16 +46,27 @@ export function stop(owner) {
 }
 export function market(owner) {
   const f = feeds.get(String(owner));
-  const status = f?.status || (configured ? "Owner only" : "Not configured");
+  const transport = f?.status || (configured ? "Owner only" : "Not configured");
   const expiry = f
     ? expiryTime(token, f.accepted, process.env.UPSTOX_TOKEN_EXPIRES_AT)
     : null;
-  const quotes = f?.quotes || {};
+  const quotes = f ? observations(f) : {};
   const lastUpdate =
     Math.max(0, ...Object.values(quotes).map((q) => q.time || 0)) || null;
   const stale = Object.values(quotes).some(
     (q) => Date.now() - q.time > 90000 || q.source === "cached",
   );
+  const sessions = Object.values(f?.sessions || {});
+  const closed =
+    sessions.length === 2 && sessions.every((s) => closedCodes.has(s));
+  const status =
+    transport !== "Streaming"
+      ? transport
+      : closed
+        ? "Market closed"
+        : !sessions.includes("NORMAL_OPEN") || stale
+          ? "Connected"
+          : "Streaming";
   return {
     configured: !!f && configured,
     status,
@@ -75,21 +102,24 @@ export async function start(user, emit) {
   try {
     f.api = provider();
     const { book } = user;
+    const positions = portfolio(book.transactions);
     const keys = [
       ...new Set(
         [
-          ...portfolio(book.transactions).holdings,
-          ...book.transactions.filter(
-            (t) => t.type === "SELL" && t.date.startsWith(ist().slice(0, 10)),
-          ),
+          ...positions.holdings,
           ...book.watch,
           ...book.alerts.filter((a) => a.enabled),
-        ].map(keyOf),
+        ]
+          .map(keyOf)
+          .concat(
+            benchmark,
+            positions.completed.map((t) => t.key),
+          ),
       ),
     ];
     for (const row of await Quote.find({
       owner,
-      key: { $in: [...keys, "NIFTY"] },
+      key: { $in: keys },
     }).lean())
       f.quotes[row.key] = { ...row.data, source: "cached" };
     try {
@@ -100,10 +130,11 @@ export async function start(user, emit) {
         "Using saved instrument mapping. Check connectivity to Upstox.";
     }
     const instruments = await Instrument.find({ key: { $in: keys } }).lean();
-    const lookup = new Map(
-      [...instruments, benchmark].map((i) => [i.instrument, i]),
-    );
+    const lookup = new Map(instruments.map((i) => [i.instrument, i]));
     f.keys = [...lookup.keys()];
+    if (!f.keys.length) throw Error("No mapped instruments");
+    if (instruments.length < keys.length)
+      f.mappingWarning = "Some symbols could not be mapped to Upstox.";
     if (f.keys.length > 500) {
       f.keys = null;
       throw new Error("Subscription limit");
@@ -119,10 +150,29 @@ export async function start(user, emit) {
       )
         return;
       const item = lookup.get(tick.instrument);
-      if (!item || f.quotes[item.key]?.time > tick.time) return;
+      if (!item) return;
+      const current = f.quotes[item.key];
+      // LTPC has no cumulative volume. A slower REST response can still
+      // supply that field, but must never move the price clock backwards.
+      if (current?.time > tick.time) {
+        if (
+          tick.volume != null &&
+          tick.time > (current.volumeTime || 0) &&
+          ist(tick.time).slice(0, 10) === ist(current.time).slice(0, 10)
+        ) {
+          current.volume = tick.volume;
+          current.volumeTime = tick.time;
+          f.dirty.add(item.key);
+        }
+        return;
+      }
+      const sameDay =
+        current &&
+        ist(current.time).slice(0, 10) === ist(tick.time).slice(0, 10);
       f.quotes[item.key] = {
-        ...f.quotes[item.key],
+        ...(sameDay ? current : {}),
         ...tick,
+        ...(tick.volume != null ? { volumeTime: tick.time } : {}),
         name: item.name,
         source,
       };
@@ -155,6 +205,9 @@ export async function start(user, emit) {
               Math.random() * 500,
           );
         },
+        () => {
+          if (!f.stopped) f.socket = "Connected";
+        },
       );
     };
     connect();
@@ -174,17 +227,25 @@ async function refresh(f) {
     return;
   try {
     f.error = f.mappingWarning || null;
-    if (
-      f.status !== "Streaming" ||
-      Object.keys(f.quotes).length < f.keys.length ||
-      Object.values(f.quotes).some((q) => Date.now() - q.time > 90000)
-    ) {
-      for (const tick of await f.api.quotes(f.keys)) f.receive(tick, "REST");
-      f.accepted = true;
+    const sessions = {};
+    for (const ex of ["NSE", "BSE"]) {
+      try {
+        sessions[ex] = await f.api.status(ex);
+      } catch (e) {
+        if ([401, 403, 429].includes(e.status)) throw e;
+        f.error = "Exchange session unavailable. Retrying automatically.";
+      }
     }
-    for (const ex of ["NSE", "BSE"]) f.sessions[ex] = await f.api.status(ex);
+    f.sessions = sessions;
+    // Also refresh volume once a minute while the LTPC stream is healthy.
+    for (const tick of await f.api.quotes(f.keys)) f.receive(tick, "REST");
+    f.accepted = true;
+    if (Object.values(sessions).some((s) => closedCodes.has(s))) {
+      f.bars = await f.api.dailyBars(f.keys);
+      for (const key of Object.keys(f.quotes)) f.dirty.add(key);
+    }
   } catch (e) {
-    f.sessions = {};
+    if ([401, 403, 429].includes(e.status)) f.sessions = {};
     if ([401, 403].includes(e.status)) {
       f.status = "Token rejected";
       f.close?.();
@@ -208,7 +269,16 @@ async function flush(owner, f, emit) {
       .select("book version session")
       .lean();
     if (!user || f.stopped) return;
-    const next = checkAlerts(user.book, f.quotes);
+    const next = checkAlerts(
+      user.book,
+      Object.fromEntries(
+        Object.entries(f.quotes).filter(
+          ([key, q]) =>
+            q.source !== "cached" &&
+            f.sessions[key.split(":")[0]] === "NORMAL_OPEN",
+        ),
+      ),
+    );
     if (JSON.stringify(next.alerts) !== JSON.stringify(user.book.alerts)) {
       const result = await User.updateOne(
         { _id: owner, version: user.version },
@@ -217,14 +287,15 @@ async function flush(owner, f, emit) {
       if (!result.modifiedCount) keys.forEach((k) => f.dirty.add(k));
       emit(owner);
     } else {
+      const feed = market(owner);
       const { ledger: _, ...valuation } = portfolio(
         user.book.transactions,
-        f.quotes,
+        feed.quotes,
       );
       emit(owner, user.session, {
         version: user.version,
         valuation,
-        feed: market(owner),
+        feed,
       });
     }
     if (!f.saved || Date.now() - f.saved > 30000) {
@@ -263,9 +334,9 @@ async function snapshot(owner, f) {
         capital: p.capital,
         total: p.total,
         benchmark:
-          f.quotes.NIFTY?.time &&
-          ist(f.quotes.NIFTY.time).slice(0, 10) === ist().slice(0, 10)
-            ? f.quotes.NIFTY.price
+          f.quotes[benchmark]?.time &&
+          ist(f.quotes[benchmark].time).slice(0, 10) === ist().slice(0, 10)
+            ? f.quotes[benchmark].price
             : null,
       },
     },

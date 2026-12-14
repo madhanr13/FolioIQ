@@ -10,3 +10,4 @@ private/
 test-results/
 playwright-report/
 coverage/
+/run_cmd.txt

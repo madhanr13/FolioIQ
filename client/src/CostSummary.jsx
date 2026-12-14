@@ -4,7 +4,11 @@ import { useBook } from "./state";
 import { inr, signed, colors, tone } from "./utils";
 export function CostSummary() {
   const { summary: p, book, feed } = useBook();
-  const list = [...p.holdings].sort((a, b) => b.grossCost - a.grossCost);
+  const marked = p.markedHoldings > 0;
+  const amount = (h) => (marked ? h.value : h.grossCost);
+  const total = marked ? p.markedHoldings : p.grossInvested;
+  const list = [...p.holdings].sort((a, b) => amount(b) - amount(a));
+  const index = feed.quotes["NSE:NIFTY50"];
   const unverified = list.some((h) => h.unverifiedPrice);
   return (
     <section className="panel basis">
@@ -28,19 +32,19 @@ export function CostSummary() {
       </div>
       <div className="basisDetail">
         <div className="between">
-          <h2>Cost allocation</h2>
+          <h2>{marked ? "Market allocation" : "Cost allocation"}</h2>
           <Link to="/risk" className="link">
             Risk analyser <ArrowUpRight />
           </Link>
         </div>
-        {p.grossInvested > 0 ? (
+        {total > 0 ? (
           <>
             <div className="costBar">
               {list.map((h, i) => (
                 <i
                   key={h.key}
                   style={{
-                    width: `${(100 * h.grossCost) / p.grossInvested}%`,
+                    width: `${(100 * amount(h)) / total}%`,
                     background: colors[i % colors.length],
                   }}
                 />
@@ -50,10 +54,8 @@ export function CostSummary() {
               <div className="costRow" key={h.key}>
                 <i style={{ background: colors[i % colors.length] }} />
                 <b>{h.symbol}</b>
-                <span>{inr(h.grossCost)}</span>
-                <strong>
-                  {((100 * h.grossCost) / p.grossInvested).toFixed(1)}%
-                </strong>
+                <span>{inr(amount(h))}</span>
+                <strong>{((100 * amount(h)) / total).toFixed(1)}%</strong>
               </div>
             ))}
           </>
@@ -61,9 +63,11 @@ export function CostSummary() {
           <p>Record an investment to see its share of acquisition cost.</p>
         )}
         <Link className="setupLink" to="/settings">
-          {feed.configured
-            ? "Review Upstox connection"
-            : "Configure Upstox for market valuations"}{" "}
+          {index
+            ? `NIFTY 50 · ${index.price.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`
+            : feed.configured
+              ? "Review Upstox connection"
+              : "Configure Upstox for market valuations"}{" "}
           <ArrowRight />
         </Link>
       </div>
@@ -71,7 +75,7 @@ export function CostSummary() {
   );
 }
 export function Completed() {
-  const { summary: p } = useBook();
+  const { summary: p, feed } = useBook();
   return (
     <section className="panel tablePanel">
       <div className="between sectionHead">
@@ -100,6 +104,7 @@ export function Completed() {
                   "Gross cost",
                   "Proceeds",
                   "Gross P&L",
+                  "Latest price",
                   "Review",
                 ].map((s) => (
                   <th key={s}>{s}</th>
@@ -114,6 +119,7 @@ export function Completed() {
                   <td>{inr(t.cost)}</td>
                   <td>{inr(t.proceeds)}</td>
                   <td className={tone(t.gross)}>{signed(t.gross)}</td>
+                  <td>{inr(feed.quotes[t.key]?.price)}</td>
                   <td>{t.review ? "Pending" : "Complete"}</td>
                 </tr>
               ))}

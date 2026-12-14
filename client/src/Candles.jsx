@@ -5,7 +5,12 @@ import { api } from "./utils";
 export default function Candles({ holding }) {
   const ref = useRef();
   const { data, error } = useQuery({
-    queryKey: ["history", holding.key],
+    queryKey: [
+      "history",
+      holding.key,
+      holding.sessionBar?.time,
+      holding.sessionBar?.close,
+    ],
     queryFn: () =>
       api(
         "candles?" +
@@ -29,6 +34,7 @@ export default function Candles({ holding }) {
   }, [data]);
   return data?.length ? (
     <>
+      <small>Daily candles through {data.at(-1).time}</small>
       <div ref={ref} style={{ height: 250 }} />
       <a href="https://www.tradingview.com/" className="link">
         Charts by TradingView
@@ -37,7 +43,9 @@ export default function Candles({ holding }) {
   ) : (
     <p>
       {error?.message ||
-        (data ? "Connect Upstox for daily candles." : "Loading candles…")}
+        (data
+          ? "No daily candles available for this instrument."
+          : "Loading candles…")}
     </p>
   );
 }

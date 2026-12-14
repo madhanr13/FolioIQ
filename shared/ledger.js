@@ -100,6 +100,10 @@ export const transaction = z
   })
   .transform((t) => ({ ...t, qty: t.qty ?? 1 }));
 export const keyOf = (t) => `${t.exchange}:${t.symbol}`;
+export const sessionChange = (q) =>
+  q?.previous > 0 && q.price > 0
+    ? D(q.price).minus(q.previous).times(100).div(q.previous).toNumber()
+    : null;
 export const timestamp = (t) => (t.date ? Date.parse(t.date + "+05:30") : 0);
 export const ist = (ms = Date.now()) =>
   new Date(ms + 19800000).toISOString().slice(0, 16);
@@ -285,6 +289,7 @@ export function portfolio(rows, quotes = {}, now = Date.now()) {
     holdings.push({
       ...p,
       ...q,
+      sessionClose: q.sessionBar?.close ?? null,
       avg: round(avg),
       grossAvg: round(grossAvg),
       grossCost: round(raw),
@@ -296,15 +301,21 @@ export function portfolio(rows, quotes = {}, now = Date.now()) {
         value && basis.gt(0)
           ? value.div(basis).minus(1).times(100).toNumber()
           : null,
-      day: q.previous && value ? (q.price / q.previous - 1) * 100 : null,
+      day: sessionChange(q),
     });
   }
   if (!priced)
     warnings.add("Prices unavailable. Connect Upstox to value open positions.");
   const total = priced && complete ? round(market.plus(cash)) : null,
     profit = priced ? round(market.plus(cash).minus(capital)) : null;
+  const exposure = total ?? (priced ? market.toNumber() : null);
   for (const h of holdings)
-    h.weight = total > 0 ? (h.value / total) * 100 : null;
+    h.weight = exposure > 0 ? (h.value / exposure) * 100 : null;
+  // Mark today's quantities against prior closes independently of cash flows.
+  const prior =
+    priced && holdings.length && holdings.every((h) => h.previous > 0)
+      ? holdings.reduce((sum, h) => sum.plus(D(h.previous).times(h.qty)), D(0))
+      : null;
   for (const [key, qty] of opening) {
     if (!qty) continue;
     const q = quotes[key];
@@ -321,6 +332,11 @@ export function portfolio(rows, quotes = {}, now = Date.now()) {
     complete,
     missingDate,
     markedHoldings: priced ? round(market) : null,
+    holdingsChange: prior ? round(market.minus(prior)) : null,
+    holdingsReturn:
+      priced && invested.gt(0)
+        ? market.div(invested).minus(1).times(100).toNumber()
+        : null,
     ledger,
     warnings: [...warnings],
     capital: round(capital),

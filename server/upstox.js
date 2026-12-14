@@ -26,11 +26,13 @@ export function syncInstruments() {
       const instruments = new Map();
       for (const i of list)
         if (
-          i.segment === exchange + "_EQ" &&
+          (i.segment === exchange + "_EQ" ||
+            (i.segment === "NSE_INDEX" && i.name === "Nifty 50")) &&
           i.trading_symbol &&
           i.instrument_key
         ) {
-          const symbol = i.trading_symbol,
+          const symbol =
+              i.segment === "NSE_INDEX" ? "NIFTY50" : i.trading_symbol,
             key = exchange + ":" + symbol;
           instruments.set(key, {
             symbol,
@@ -105,20 +107,56 @@ export class Upstox {
   async status(exchange) {
     return (await this.get("/v2/market/status/" + exchange)).status;
   }
-  async quotes(keys) {
+  async dailyBars(keys) {
     const data = await this.get(
-      "/v2/market-quote/quotes?instrument_key=" +
+      "/v3/market-quote/ohlc?interval=1d&instrument_key=" +
         encodeURIComponent(keys.join(",")),
+    );
+    const bars = new Map();
+    for (const { instrument_token, live_ohlc: bar } of Object.values(data)) {
+      if (!bar) continue;
+      const { ts, open, high, low, close, volume } = bar;
+      if (
+        ![ts, open, high, low, close].every(
+          (v) => Number.isFinite(v) && v > 0,
+        ) ||
+        ts > Date.now() ||
+        low > Math.min(open, close) ||
+        high < Math.max(open, close)
+      )
+        continue;
+      bars.set(instrument_token, {
+        time: ist(ts).slice(0, 10),
+        open,
+        high,
+        low,
+        close,
+        volume,
+      });
+    }
+    return bars;
+  }
+  async quotes(keys) {
+    // V2 ohlc.close rolls forward after settlement. V3 cp matches LTPC.
+    const query = "?instrument_key=" + encodeURIComponent(keys.join(","));
+    const [data, ltp] = await Promise.all([
+      this.get("/v2/market-quote/quotes" + query),
+      this.get("/v3/market-quote/ltp" + query),
+    ]);
+    const closes = new Map(
+      Object.values(ltp).map((q) => [q.instrument_token, q.cp]),
     );
     return Object.values(data).map((q) => ({
       instrument: q.instrument_token,
       price: q.last_price,
-      previous: q.ohlc.close,
-      time: Number(q.last_trade_time) || Date.parse(q.timestamp),
+      previous: closes.get(q.instrument_token) || null,
+      time:
+        Number(q.last_trade_time) ||
+        (q.instrument_token.includes("_INDEX|") ? Date.parse(q.timestamp) : 0),
       volume: q.volume,
     }));
   }
-  stream(keys, onQuote, onClose) {
+  stream(keys, onQuote, onClose, onOpen) {
     const socket = new WebSocket(
       "wss://api.upstox.com/v3/feed/market-data-feed",
       {
@@ -134,7 +172,10 @@ export class Upstox {
       alive = false;
       if (socket.readyState === 1) socket.ping();
     }, 30000);
-    socket.on("open", () => subscribe(socket, keys));
+    socket.on("open", () => {
+      subscribe(socket, keys);
+      onOpen?.();
+    });
     socket.on("pong", () => {
       alive = true;
     });

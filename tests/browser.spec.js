@@ -1,4 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import Papa from "papaparse";
+import { portfolio } from "../shared/ledger.js";
 const errors = [];
 test.beforeEach(async ({ page }, testInfo) => {
   errors.length = 0;
@@ -17,6 +20,80 @@ test.beforeEach(async ({ page }, testInfo) => {
   await expect(page.getByText("Portfolio overview")).toBeVisible();
 });
 test.afterEach(() => expect(errors).toEqual([]));
+test("valuation frames update the dashboard and open details without a book reload", async ({
+  page,
+}) => {
+  const response = await page.request.post("/api/book", {
+    headers: { Origin: "http://localhost:5187" },
+    data: {
+      collection: "transactions",
+      version: 0,
+      values: [{ type: "BUY", symbol: "ORBIT", qty: 3, price: 10 }],
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  const watch = await page.request.post("/api/book", {
+    headers: { Origin: "http://localhost:5187" },
+    data: { collection: "watch", version: 1, values: [{ symbol: "ORBIT" }] },
+  });
+  expect(watch.ok()).toBeTruthy();
+  const { version, book, feed } = await (
+    await page.request.get("/api/book")
+  ).json();
+  let socket;
+  await page.routeWebSocket(/\/socket\.io\//, (ws) => {
+    socket = ws;
+    ws.connectToServer();
+  });
+  await page.reload();
+  await page.locator(".instrument").click();
+  await expect.poll(() => !!socket).toBe(true);
+  const mark = (price, revision = version) => {
+    const quotes = {
+      "NSE:ORBIT": {
+        price,
+        previous: 10,
+        sessionBar: { close: 14 },
+        volume: 2345,
+        time: Date.now(),
+      },
+    };
+    socket.send(
+      "42" +
+        JSON.stringify([
+          "valuation",
+          {
+            version: revision,
+            feed: { ...feed, quotes },
+            valuation: portfolio(book.transactions, quotes),
+          },
+        ]),
+    );
+  };
+  mark(12);
+  await expect(page.locator("dialog")).toContainText("₹12.00");
+  mark(15);
+  await expect(page.locator("dialog")).toContainText("₹15.00");
+  mark(18, version - 1);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cards")).toContainText("₹45.00");
+  await expect(page.locator(".cards")).toContainText("+50.00%");
+  await page.getByRole("link", { name: "Watchlist" }).click();
+  const quote = page.locator(".row").filter({ hasText: "NSE:ORBIT" });
+  await expect(quote).toContainText("LTP ₹15.00");
+  await expect(quote).toContainText("Previous close ₹10.00");
+  await expect(quote).toContainText("Session close ₹14.00");
+  await expect(quote).toContainText("Vol 2,345");
+  mark(16);
+  await expect(quote).toContainText("+60.00%");
+  await page.getByRole("link", { name: "Holdings", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Session close" }).click();
+  await expect(page.locator(".instrument")).toBeInViewport();
+  await expect(
+    page.getByRole("columnheader", { name: "Session close" }),
+  ).toHaveAttribute("aria-sort", "ascending");
+});
 test("authenticated socket refresh, corrected ledger, export and deletion", async ({
   page,
 }) => {
@@ -53,7 +130,18 @@ test("authenticated socket refresh, corrected ledger, export and deletion", asyn
   await expect(page.getByText("₹1,260.00").first()).toBeVisible();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export" }).click();
-  expect((await download).suggestedFilename()).toMatch(/\.csv$/);
+  const csv = await download;
+  expect(csv.suggestedFilename()).toMatch(/\.csv$/);
+  const exported = Papa.parse(await readFile(await csv.path(), "utf8"), {
+    header: true,
+  });
+  expect(exported.data[1]).toMatchObject({
+    symbol: "ALPHA",
+    price: "110",
+    cashBefore: "1700",
+    unverifiedPrice: "false",
+    sequence: "2",
+  });
   await page.getByRole("button", { name: "Delete" }).first().click();
   await page.getByRole("button", { name: "Confirm delete" }).click();
   await expect(page.getByText("ALPHA")).toHaveCount(0);
@@ -94,8 +182,26 @@ test("CSV preview, duplicate prevention, goals and journal", async ({
   await expect(page.getByText("Exit review")).toBeVisible();
   await page.reload();
   await expect(page.getByText("Exit review")).toBeVisible();
+  await page.getByLabel("Search journal").fill("emotion");
+  await expect(page.getByText("No matching journal entries.")).toBeVisible();
+  await page.getByLabel("Search journal").fill("compare costs");
+  await btn("Edit").click();
+  await page.getByLabel("Linked transaction").selectOption({ index: 1 });
+  await page.getByLabel("Title", { exact: true }).fill("Funding review");
+  await btn("Save").click();
+  await expect(page.getByText("Funding review")).toBeVisible();
+  await btn("Delete").click();
+  await btn("Confirm delete").click();
+  await expect(page.getByText("Funding review")).toHaveCount(0);
   await navigate("Goals");
   await expect(page.getByText("Long term")).toBeVisible();
+  await btn("Edit").click();
+  await page.getByLabel("Goal name").fill("Revised goal");
+  await btn("Save").click();
+  await expect(page.getByText("Revised goal")).toBeVisible();
+  await btn("Delete").click();
+  await btn("Confirm delete").click();
+  await expect(page.getByText("Revised goal")).toHaveCount(0);
 });
 test("authenticated themes, navigation, simulator and mobile layout", async ({
   page,
@@ -203,6 +309,11 @@ test("register, login, persist a purchase, edit and watch", async ({
   await expect(page.getByText(/NSE:DEMO above/)).toBeVisible();
   await btn("Disable").click();
   await expect(btn("Enable")).toBeVisible();
+  await btn("Edit").last().click();
+  await page.getByLabel("Threshold").fill("46");
+  await btn("Save").click();
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await expect(btn("Enable")).toBeVisible();
   await btn("Delete").last().click();
   await btn("Confirm delete").click();
   await expect(btn("Enable")).toHaveCount(0);
@@ -213,4 +324,99 @@ test("register, login, persist a purchase, edit and watch", async ({
   await expect(
     page.getByText(/Upstox Analytics Token is not configured/),
   ).toBeVisible();
+});
+test("mixed CSV, filters, cash, analytics, risk and all scenario modes", async ({
+  page,
+}) => {
+  const go = (name) =>
+    page.getByRole("navigation").getByText(name, { exact: true }).click();
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await go("Transactions");
+  await click("Import CSV");
+  await page.getByLabel("CSV file").setInputFiles({
+    name: "mixed.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "type,symbol,qty,price,date,charges\nDEPOSIT,,,500,2025-01-01T10:00,\nBUY,XTEST,4,50,2025-01-02T10:00,1\nSELL,XTEST,2,60,2025-01-03T10:00,1",
+    ),
+  });
+  await click("Import 3 rows");
+  await click("Record balance");
+  await page.locator("[name=amount]").fill("418");
+  await click("Save");
+  await expect(page.getByText("₹418.00").first()).toBeVisible();
+  await page.getByLabel("Transaction type").selectOption("SELL");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await go("Analytics");
+  await page.getByLabel("Period").selectOption("Yearly");
+  await expect(page.getByText("₹18.50").first()).toBeVisible();
+  await go("Risk analyser");
+  await page.getByLabel(/Market decline/).fill("25");
+  await expect(page.getByText("₹75.00")).toBeVisible();
+  await page.getByLabel("Group allocation").selectOption("Asset class");
+  await expect(page.getByText("Equity", { exact: true })).toBeVisible();
+  await go("Simulator");
+  await page.getByRole("slider").fill("20");
+  await expect(page.getByText("₹120.00")).toBeVisible();
+  for (const mode of ["Target price", "Kept after sale"]) {
+    await page
+      .getByRole("combobox", { name: "Scenario", exact: true })
+      .selectOption(mode);
+    await page.getByRole("spinbutton", { name: "Target price" }).fill("70");
+    await expect(
+      page.getByText(mode === "Target price" ? "+₹40.00" : "+₹20.00"),
+    ).toBeVisible();
+  }
+  await go("Trading journal");
+  await page.getByLabel("Calendar month").fill("2025-01");
+  await expect(page.locator(".calendar")).toContainText("+₹18.50");
+  await go("Settings");
+  await click("Refresh status");
+  await click("Use dark mode");
+  await click("Use light mode");
+  await click("Account");
+  await page.keyboard.press("Escape");
+  await click("Notifications");
+  await expect(page.getByText("No activity yet.")).toBeVisible();
+});
+test("funded goals and observed history ranges", async ({ page }) => {
+  const data = await (await page.request.get("/api/book")).json();
+  const headers = { Origin: "http://localhost:5187" };
+  const result = await page.request.post("/api/book", {
+    headers,
+    data: {
+      version: data.version,
+      collection: "transactions",
+      values: [{ type: "DEPOSIT", price: 500, date: "2025-01-01T10:00" }],
+    },
+  });
+  expect(result.ok()).toBeTruthy();
+  await page.goto("/goals");
+  await page.getByRole("button", { name: "New goal" }).click();
+  await page.getByLabel("Goal name").fill("Reserve");
+  await page.locator("input[name=target]").fill("1000");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("₹500.00 remaining")).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "500");
+  await page.route("**/api/book", async (route) => {
+    const res = await route.fetch();
+    const account = await res.json();
+    const series = Array.from({ length: 370 }, (_, i) => ({
+      time: Date.UTC(2025, 0, 1 + i),
+      total: 500 + i,
+      capital: 500,
+      benchmark: 1000 + i,
+    }));
+    await route.fulfill({ json: { ...account, series } });
+  });
+  await page.goto("/analytics");
+  for (const name of ["1D", "1W", "1M", "3M", "6M", "1Y", "ALL"]) {
+    const range = page.getByRole("button", { name, exact: true });
+    await range.click();
+    await expect(range).toHaveAttribute("aria-pressed", "true");
+  }
+  await page.getByLabel("Period").selectOption("Yearly");
+  await expect(page.getByText("+36.90%")).toBeVisible();
+  await expect(page.getByText("+73.80%").first()).toBeVisible();
 });

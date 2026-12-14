@@ -11,8 +11,22 @@ Personal investment accounting and market monitoring for Indian equities and ETF
 - Account registration and sign-in, browser-session authentication, isolated MongoDB portfolios, light/dark responsive navigation.
 - Buy/sell and cash entries, fees, dividends, forward splits and bonus issues. Edit, delete, audit, preview and export CSV. Compare reported cash with ledger cash.
 - Holdings, performance and invested-asset breakdown, daily observations, flow-adjusted analytics, benchmark, goals, journal and realized-sale calendar. Scenario and stress tools do not submit ledger changes.
-- Read-only Upstox Analytics Token: NSE/BSE instrument lookup, full quotes, exchange sessions, V3 LTPC socket, daily candles and in-app alerts. Public instrument mapping was exercised against Upstox. Authenticated market transport was tested with controlled fixtures, not a live account.
+- Read-only Upstox Analytics Token: authenticated REST, exchange sessions, daily candles, V3 LTPC snapshots and resubscription verified against Upstox after close on 14 December 2026. Continuous open-session ticks and exchange-triggered alerts remain to be observed.
+- A connected socket can coexist with **Market closed**. The dashboard shows last prices, market allocation and open-position returns separately from cash-inclusive metrics. Select a holding for its IST timestamp, prior close, volume and dated candles.
+- **LTP** values open units. **Previous close** uses Upstox V3 `cp` for changes and percentage alerts. **Session close** uses the dated V3 daily OHLC bar after close. An unavailable close stays blank. The chart appends that bar only when history does not yet contain its date.
 - Authenticated portfolios only. While prices are unavailable, the dashboard shows gross acquisition cost, cost allocation, completed cycles and statement cash. Screenshots come from an isolated automated test account.
+
+### Repeatable market acceptance
+
+Start MongoDB, `npm start` and `npm run dev` locally. Keep the owner login in the ignored `private/owner.json`. The script signs in to localhost, rotating the existing session; sign in again after the run. Do not edit the book or sign in elsewhere during the test. Leave room for a second Upstox socket. The script interrupts only its own secondary connection.
+
+```sh
+npm run accept:market -- --closed
+npm run accept:market -- --minutes=45
+npm run accept:market -- --minutes=45 --saved-alert
+```
+
+Run **one** command per check. The first checks reconnection and the closed-session browser valuation. Start either live command around 09:05 IST on a trading day, before normal trading. A live pass requires the observed NSE transition into `NORMAL_OPEN`, two fresh streamed observations with a changing holding price and valuation, matching dashboard value, stable realized profit and basis, and a real price crossing. The default checks the production alert function in memory, one paisa either side of the first observed trade. It does not test durable notification delivery. For the third command, first enable an NSE price alert in Watchlist. A saved test requires a non-triggering streamed observation followed by a new matching account notification. It cannot guarantee that price will cross. No credential, price or account data is printed. Exit codes: 0 all requested checks passed; 1 setup or verification failure; 2 required event not observed.
 
 ## Local installation
 

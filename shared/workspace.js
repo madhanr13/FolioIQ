@@ -4,6 +4,7 @@ import {
   transaction,
   Invalid,
   keyOf,
+  sessionChange,
   symbol,
   exchange,
 } from "./ledger.js";
@@ -138,12 +139,7 @@ export function checkAlerts(state, quotes) {
   const alerts = state.alerts.map((a) => {
     const q = quotes[keyOf(a)];
     if (!a.enabled || !q || Date.now() - q.time > 90000) return a;
-    const value =
-      a.metric === "price"
-        ? q.price
-        : q.previous
-          ? (q.price / q.previous - 1) * 100
-          : null;
+    const value = a.metric === "price" ? q.price : sessionChange(q);
     if (value == null) return a;
     const hit = a.direction === "above" ? value >= a.target : value <= a.target;
     if (hit && !a.hit) notifications.push({ ...a, at: Date.now(), value });

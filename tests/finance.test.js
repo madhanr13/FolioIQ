@@ -30,6 +30,40 @@ const row = (type, qty, price, brokerage = 0) =>
   });
 const buys = [row("BUY", 2, 10, 1), row("BUY", 2, 20)];
 const quotes = { "NSE:ABC": { price: 25, previous: 22 } };
+it("rejects a zero-cost simulated purchase but allows a total loss", () => {
+  const position = portfolio(buys, quotes).holdings[0];
+  expect(
+    project({ mode: "Buy more", quantity: 1, price: 0, position }),
+  ).toEqual({});
+  expect(project({ mode: "Target price", price: 0, position }).amount).toBe(0);
+});
+it("keeps settlement prices out of live valuation and daily gain", () => {
+  const p = portfolio([row("DEPOSIT", 1, 500), row("BUY", 3, 90)], {
+    "NSE:ABC": { price: 115, previous: 100, sessionBar: { close: 114 } },
+  });
+  expect(p).toMatchObject({
+    daily: 45,
+    total: 575,
+    holdingsChange: 45,
+    unrealized: 75,
+    holdings: [{ day: 15, sessionClose: 114 }],
+  });
+});
+it("revalues undated exposure without inventing cash returns or changing exits", () => {
+  const rows = [...buys, { ...row("SELL", 1, 18), date: "" }];
+  const p = portfolio(rows, quotes);
+  expect(p).toMatchObject({
+    markedHoldings: 75,
+    holdingsChange: 9,
+    daily: null,
+    total: null,
+  });
+  expect(p.holdingsReturn).toBeCloseTo((75 / 50.5 - 1) * 100);
+  expect(p.holdings[0].weight).toBe(100);
+  const next = portfolio(rows, { "NSE:ABC": { price: 24 } });
+  expect(next.holdingsChange).toBeNull();
+  expect(next.realized).toBe(p.realized);
+});
 it("keeps the recorded sequence while dates are missing, and reports gross cost independently", () => {
   const input = {
     collection: "transactions",

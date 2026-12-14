@@ -192,8 +192,10 @@ function Page() {
                 <Activity />
                 {!feed.configured
                   ? "Upstox · Market data unavailable"
-                  : feed.sessions.NSE?.replaceAll("_", " ") ||
-                    "Market status unavailable"}
+                  : feed.status === "Market closed"
+                    ? "Market closed · Last prices"
+                    : feed.sessions.NSE?.replaceAll("_", " ") ||
+                      "Market status unavailable"}
                 {latest > 0 &&
                   ` · ${date(latest)}, ${new Date(latest).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST`}
               </p>
@@ -233,13 +235,17 @@ function Page() {
             </details>
           )}
           {feed.notice && <p className="notice">{feed.notice.message}</p>}
-          {Object.values(feed.quotes).some(
-            (q) => Date.now() - q.time > 90000 || q.source === "cached",
-          ) && (
-            <p className="notice">
-              Valuation includes stale or last-known prices.
-            </p>
+          {feed.error && pathname !== "/settings" && (
+            <p className="notice">{feed.error}</p>
           )}
+          {feed.status !== "Market closed" &&
+            Object.values(feed.quotes).some(
+              (q) => Date.now() - q.time > 90000 || q.source === "cached",
+            ) && (
+              <p className="notice">
+                Valuation includes stale or last-known prices.
+              </p>
+            )}
           <Suspense fallback={<Loading />}>
             <Routes>
               <Route path="/" element={<Dashboard />} />

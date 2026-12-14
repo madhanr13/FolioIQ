@@ -85,7 +85,14 @@ export function Holdings({ preview = false }) {
     ["P&L", "pnl"],
     ["Return", "returnPct"],
   ];
-  if (!preview) columns.push(["FIFO cost", "invested"], ["Weight", "weight"]);
+  if (!preview)
+    columns.push(
+      ["Previous close", "previous"],
+      ["Session close", "sessionClose"],
+      ["Volume", "volume"],
+      ["FIFO cost", "invested"],
+      ["Weight", "weight"],
+    );
   return (
     <section className="panel tablePanel">
       <div className="between sectionHead">
@@ -119,12 +126,21 @@ export function Holdings({ preview = false }) {
           No matching holdings. Record a purchase to open a position.
         </Empty>
       ) : (
-        <div className="scroll">
+        <div className={preview ? "scroll" : "scroll positions"}>
           <table>
             <thead>
               <tr>
                 {columns.map(([name, key]) => (
-                  <th key={key}>
+                  <th
+                    key={key}
+                    aria-sort={
+                      key === sort[0]
+                        ? sort[1] === 1
+                          ? "ascending"
+                          : "descending"
+                        : undefined
+                    }
+                  >
                     <button
                       onClick={() =>
                         setSort([key, key === sort[0] ? -sort[1] : 1])
@@ -166,13 +182,26 @@ export function Holdings({ preview = false }) {
                     )}
                   </td>
                   <td>{inr(h.grossCost)}</td>
-                  <td>{inr(h.price)}</td>
+                  <td>
+                    {inr(h.price)}
+                    {!preview && h.time && (
+                      <small>
+                        {new Date(h.time).toLocaleString("en-IN", {
+                          timeZone: "Asia/Kolkata",
+                        })}{" "}
+                        IST
+                      </small>
+                    )}
+                  </td>
                   <td className={tone(h.day)}>{pct(h.day)}</td>
                   <td>{inr(h.value)}</td>
                   <td className={tone(h.pnl)}>{signed(h.pnl)}</td>
                   <td className={tone(h.returnPct)}>{pct(h.returnPct)}</td>
                   {!preview && (
                     <>
+                      <td>{inr(h.previous)}</td>
+                      <td>{inr(h.sessionBar?.close)}</td>
+                      <td>{h.volume?.toLocaleString("en-IN") ?? "—"}</td>
                       <td>{inr(h.invested)}</td>
                       <td>{pct(h.weight).replace("+", "")}</td>
                     </>
@@ -263,10 +292,14 @@ export function Transactions({ preview = false }) {
         </div>
         {!list.length ? (
           <Empty>
-            <button className="link" onClick={() => open("transactions")}>
-              <Plus />
-              Record your first transaction
-            </button>
+            {p.ledger.length ? (
+              "No transactions match this filter."
+            ) : (
+              <button className="link" onClick={() => open("transactions")}>
+                <Plus />
+                Record your first transaction
+              </button>
+            )}
           </Empty>
         ) : (
           <div className="scroll">

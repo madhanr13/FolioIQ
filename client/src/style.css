@@ -560,6 +560,26 @@ td button svg {
 .scroll {
   overflow: auto;
 }
+.positions {
+  scroll-padding-left: 180px;
+}
+.positions :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-shadow: 1px 0 var(--line);
+}
+.positions td:first-child {
+  background: var(--surface);
+}
+@media (max-width: 520px) {
+  .positions .instrument > span {
+    display: none;
+  }
+  .positions {
+    scroll-padding-left: 128px;
+  }
+}
 table {
   width: 100%;
   border-collapse: collapse;

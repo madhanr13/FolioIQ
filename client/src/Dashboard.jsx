@@ -64,8 +64,30 @@ function Cards() {
       null,
       `${p.holdings.length} active holdings`,
     ],
-    ["Total P&L", TrendingUp, signed(p.profit), p.returnPct, "Overall return"],
-    ["Today's change", ChartCandlestick, signed(p.daily), daily, "Today"],
+    p.complete
+      ? [
+          "Total P&L",
+          TrendingUp,
+          signed(p.profit),
+          p.returnPct,
+          "Overall return",
+        ]
+      : [
+          "Unrealized P&L",
+          TrendingUp,
+          signed(p.unrealized),
+          p.holdingsReturn,
+          "Open positions",
+        ],
+    p.complete
+      ? ["Today's change", ChartCandlestick, signed(p.daily), daily, "Today"]
+      : [
+          "Holdings change",
+          ChartCandlestick,
+          signed(p.holdingsChange),
+          null,
+          "Current units vs prior close",
+        ],
   ];
   return (
     <div className="cards">
@@ -77,7 +99,17 @@ function Cards() {
             </span>
             {label}
           </div>
-          <strong className={i >= 2 ? tone(i === 2 ? p.profit : p.daily) : ""}>
+          <strong
+            className={
+              i >= 2
+                ? tone(
+                    i === 2
+                      ? (p.profit ?? p.unrealized)
+                      : (p.daily ?? p.holdingsChange),
+                  )
+                : ""
+            }
+          >
             {value}
           </strong>
           <div className="flex items-center gap-2">
@@ -374,7 +406,15 @@ export default function Dashboard() {
               "Lowest return",
               sorted.at(-1).symbol + " " + pct(sorted.at(-1).returnPct),
             ],
-            ["Largest position", pct(Math.max(...sorted.map((h) => h.weight)))],
+            [
+              "Largest position",
+              p.holdings.every((h) => h.weight != null)
+                ? pct(Math.max(...p.holdings.map((h) => h.weight))).replace(
+                    "+",
+                    "",
+                  )
+                : "—",
+            ],
           ]}
         />
       )}

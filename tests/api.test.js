@@ -87,11 +87,14 @@ it("normalizes provider quotes and surfaces throttling", async () => {
           A: {
             instrument_token: "NSE_EQ|A",
             last_price: 12,
-            ohlc: { close: 10 },
+            ohlc: { close: 12 },
             last_trade_time: "1000",
           },
         },
       }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ data: { A: { instrument_token: "NSE_EQ|A", cp: 10 } } }),
     )
     .mockResolvedValueOnce(new Response(null, { status: 429 }));
   vi.stubGlobal("fetch", mock);
@@ -136,4 +139,30 @@ it("alerts once on crossing and rearms only after reset", () => {
   for (const price of [9, 10, 11, 9, 12, 13])
     book = checkAlerts(book, { "NSE:ABC": { time: Date.now(), price } });
   expect(book.notifications).toHaveLength(2);
+});
+it("triggers an exact percentage threshold using the prior close rather than the session bar", () => {
+  const book = {
+    ...empty(),
+    alerts: [
+      {
+        symbol: "ABC",
+        exchange: "NSE",
+        direction: "above",
+        metric: "percent",
+        target: 15,
+        enabled: true,
+      },
+    ],
+  };
+  const q = {
+    price: 115,
+    previous: 100,
+    sessionBar: { close: 114 },
+    time: Date.now(),
+  };
+  expect(checkAlerts(book, { "NSE:ABC": q }).notifications[0]?.value).toBe(15);
+  expect(
+    checkAlerts(book, { "NSE:ABC": { ...q, time: Date.now() - 91000 } })
+      .notifications,
+  ).toHaveLength(0);
 });

@@ -13,6 +13,7 @@ export function project({ mode, position, quantity, price, change, total }) {
         : null;
   if (
     !target ||
+    (buy && target.isZero()) ||
     (target.dp() > 2 && mode !== "Price change") ||
     (buy && (!Number.isInteger(quantity) || quantity < 1 || quantity > 1e8))
   )

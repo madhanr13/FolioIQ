@@ -61,12 +61,10 @@ export async function search({ query }, res) {
     try {
       await syncInstruments();
     } catch {
-      return res
-        .status(503)
-        .json({
-          error:
-            "Instrument list unavailable. Check network access to Upstox or enter a symbol manually.",
-        });
+      return res.status(503).json({
+        error:
+          "Instrument list unavailable. Check network access to Upstox or enter a symbol manually.",
+      });
     }
   } else void syncInstruments()?.catch(() => {});
   res.json(
@@ -85,7 +83,11 @@ export async function candles({ query, user }, res) {
   });
   if (!item || !user.marketOwner || !configured) return res.json([]);
   try {
-    res.json(await provider().candles(item.instrument));
+    const history = await provider().candles(item.instrument);
+    const bar = market(user._id).quotes[item.key]?.sessionBar;
+    if (bar && (!history.length || history.at(-1).time < bar.time))
+      history.push(bar);
+    res.json(history);
   } catch {
     res
       .status(503)

@@ -9,7 +9,7 @@ import Settings from "./Settings";
 import { date, inr, pct, signed, tone } from "./utils";
 import { risk } from "../../shared/analytics";
 import { project } from "../../shared/scenarios";
-import { keyOf, ist } from "../../shared/ledger";
+import { keyOf, ist, sessionChange } from "../../shared/ledger";
 export default function Tools({ path }) {
   const Component = {
     "/analytics": Analytics,
@@ -61,7 +61,9 @@ function Analytics() {
           ],
           [
             "Nifty 50",
-            first && last ? pct((last / first - 1) * 100) : "—",
+            series.length > 1 && first && last
+              ? pct((last / first - 1) * 100)
+              : "—",
             "Price return over observed dates",
           ],
           [
@@ -121,6 +123,9 @@ function Risk() {
   const costOnly = p.markedHoldings == null;
   const exposure = costOnly ? p.grossInvested : p.markedHoldings;
   const total = p.total ?? exposure;
+  const { drawdown, volatility } = risk(series);
+  const loss = (value) =>
+    new Decimal(value).times(drop).div(100).toDecimalPlaces(2).toNumber();
   const weight = (h) =>
     p.total > 0
       ? h.weight
@@ -134,12 +139,12 @@ function Risk() {
           [
             costOnly ? "Largest cost weight" : "Largest weight",
             total > 0 && p.holdings.length
-              ? pct(Math.max(...p.holdings.map(weight)))
+              ? pct(Math.max(...p.holdings.map(weight))).replace("+", "")
               : "—",
             "Share of gross cost without market prices. Excludes cash if unreconciled.",
           ],
-          ["Max drawdown", pct(risk(series).drawdown)],
-          ["Volatility", pct(risk(series).volatility)],
+          ["Max drawdown", pct(drawdown)],
+          ["Volatility", pct(volatility)],
         ]}
       />
       <div className="charts">
@@ -160,16 +165,22 @@ function Risk() {
           </label>
           <Metrics
             rows={[
-              ["Estimated loss", inr((exposure * drop) / 100)],
-              ["Stressed value", inr(total - (exposure * drop) / 100)],
+              ["Estimated loss", inr(loss(exposure))],
+              [
+                "Stressed value",
+                inr(new Decimal(total).minus(loss(exposure)).toNumber()),
+              ],
             ]}
           />
-          <p>Cash stays fixed. Individual losses if only one position falls:</p>
+          <p>
+            {p.total == null ? "Cash excluded." : "Cash stays fixed."}{" "}
+            Individual losses if only one position falls:
+          </p>
           {p.holdings.map((h) => (
             <div className="row" key={h.key}>
               {h.symbol}
-              <span>{pct(weight(h))} weight</span>
-              {inr(((costOnly ? h.grossCost : h.value) * drop) / 100)}
+              <span>{pct(weight(h)).replace("+", "")} weight</span>
+              {inr(loss(costOnly ? h.grossCost : h.value))}
             </div>
           ))}
         </section>
@@ -299,10 +310,29 @@ function Simulator() {
                     : "Value change",
               buy ? inr(s.amount) : signed(s.difference),
             ],
-            ["Scenario portfolio", inr(s.portfolio)],
+            ...(p.total == null && !held && !buy && p.markedHoldings != null
+              ? [
+                  [
+                    "Scenario holdings",
+                    s.difference == null
+                      ? "—"
+                      : inr(
+                          new Decimal(p.markedHoldings)
+                            .plus(s.difference)
+                            .toNumber(),
+                        ),
+                  ],
+                ]
+              : [["Scenario portfolio", inr(s.portfolio)]]),
             ...(buy ? [] : [["Position at target", inr(s.amount)]]),
           ]}
         />
+      )}
+      {p.total == null && h && (
+        <p>
+          Cash-inclusive projections require a reconciled book and prices for
+          all holdings.
+        </p>
       )}
       {costOnly && (
         <p>
@@ -311,9 +341,16 @@ function Simulator() {
         </p>
       )}
       {h && s.target == null && (
-        <p>Enter a valid price in rupees and whole units.</p>
+        <p>
+          {buy
+            ? "Enter a positive execution price and a whole quantity."
+            : "Enter a target price of zero or more."}
+        </p>
       )}
-      {buy && s.amount != null && s.amount > p.cash && (
+      {buy && !p.complete && (
+        <p>Cash is unreconciled. Available purchase funds are unknown.</p>
+      )}
+      {buy && p.complete && s.amount != null && s.amount > p.cash && (
         <p className="notice">
           Insufficient book cash. Additional funding would be required.
         </p>
@@ -342,10 +379,23 @@ function Watch() {
           return (
             <div className="row" key={w.id}>
               <b>{keyOf(w)}</b>
-              {inr(q?.price)}
-              <span>
-                {q?.previous ? pct((q.price / q.previous - 1) * 100) : "—"}
+              <span className="grid gap-1">
+                {q?.instrument?.includes("_INDEX|") ? "Index" : "LTP"}{" "}
+                {inr(q?.price)}
+                <small>
+                  Previous close {inr(q?.previous)} · Session close{" "}
+                  {inr(q?.sessionBar?.close)}
+                </small>
+                {q?.time && (
+                  <small>
+                    {new Date(q.time).toLocaleString("en-IN", {
+                      timeZone: "Asia/Kolkata",
+                    })}{" "}
+                    IST · Vol {q.volume?.toLocaleString("en-IN") ?? "—"}
+                  </small>
+                )}
               </span>
+              <span>{pct(sessionChange(q))}</span>
               <button
                 className="link"
                 onClick={() =>
@@ -367,9 +417,11 @@ function Watch() {
         <p>
           {!feed.configured
             ? "Alerts paused · Upstox token not configured"
-            : !connected || feed.status !== "Streaming"
-              ? "Background monitoring not confirmed"
-              : "Server monitoring · fresh quotes only"}{" "}
+            : feed.status === "Market closed"
+              ? "Market closed · Alerts resume on fresh trades during normal trading"
+              : !connected || feed.status !== "Streaming"
+                ? "Background monitoring not confirmed"
+                : "Server monitoring · fresh quotes only"}{" "}
           · Percent thresholds use previous close.
         </p>
         {book.alerts.map((a) => (
@@ -410,6 +462,21 @@ function Journal() {
       Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0),
     ).getUTCDate();
   const totals = {};
+  const trades = new Map(
+    summary.ledger.map((t) => [
+      t.id,
+      `#${t.sequence} · ${t.type} ${t.symbol} · ${inr(t.price)}`,
+    ]),
+  );
+  const entries = [...book.journal]
+    .reverse()
+    .filter((j) =>
+      Object.entries(j).some(
+        ([key, value]) =>
+          !["id", "at", "trade"].includes(key) &&
+          String(value).toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+    );
   for (const t of summary.ledger)
     if (t.gain != null && t.date.startsWith(month) && t.date) {
       const d = +t.date.slice(8, 10);
@@ -464,36 +531,30 @@ function Journal() {
         {!book.journal.length && (
           <Empty>Use New entry to record your thesis and lessons.</Empty>
         )}
-        {[...book.journal]
-          .reverse()
-          .filter((j) =>
-            JSON.stringify(j).toLowerCase().includes(query.toLowerCase()),
-          )
-          .map((j) => (
-            <article key={j.id}>
-              <div className="row">
-                <b>{j.title}</b>
-                {date(j.at)}
-                <Edit collection="journal" row={j} />
-              </div>
-              {j.trade && (
-                <p>
-                  Trade:{" "}
-                  {summary.ledger.find((t) => t.id === j.trade)?.symbol ||
-                    "Cash or deleted"}
+        {!!book.journal.length && !entries.length && (
+          <Empty>No matching journal entries.</Empty>
+        )}
+        {entries.map((j) => (
+          <article key={j.id}>
+            <div className="row">
+              <b>{j.title}</b>
+              {date(j.at)}
+              <Edit collection="journal" row={j} />
+            </div>
+            {j.trade && (
+              <p>Trade: {trades.get(j.trade) ?? "Deleted transaction"}</p>
+            )}
+            {Object.entries(j)
+              .filter(
+                ([k, v]) => v && !["id", "at", "trade", "title"].includes(k),
+              )
+              .map(([k, v]) => (
+                <p key={k}>
+                  {k}: {v}
                 </p>
-              )}
-              {Object.entries(j)
-                .filter(
-                  ([k, v]) => v && !["id", "at", "trade", "title"].includes(k),
-                )
-                .map(([k, v]) => (
-                  <p key={k}>
-                    {k}: {v}
-                  </p>
-                ))}
-            </article>
-          ))}
+              ))}
+          </article>
+        ))}
       </section>
     </>
   );
@@ -526,11 +587,21 @@ function Goals() {
             <div className="row">
               <b>{g.name}</b>
               {inr(g.target)} ·{" "}
-              {p.total == null ? "—" : pct((p.total / g.target) * 100)}
+              {p.total == null
+                ? "—"
+                : pct((p.total / g.target) * 100).replace("+", "")}
+              {p.total != null && (
+                <span>
+                  {p.total >= g.target
+                    ? "Target reached"
+                    : `${inr(new Decimal(g.target).minus(p.total).toNumber())} remaining`}
+                </span>
+              )}
               <Edit collection="goals" row={g} />
             </div>
             {p.total != null && (
               <progress
+                aria-label={g.name}
                 className="w-full"
                 value={Math.max(0, p.total)}
                 max={g.target}

@@ -61,7 +61,7 @@ export default function Dialogs() {
   );
 }
 function Body({ kind, record }) {
-  const { book, save, feed } = useBook();
+  const { book, save, feed, summary } = useBook();
   const open = useUI((s) => s.open);
 
   const [error, setError] = useState(""),
@@ -69,7 +69,8 @@ function Body({ kind, record }) {
   const [rows, setRows] = useState([]);
 
   if (kind === "account") return <Account />;
-  if (kind === "holding")
+  if (kind === "holding") {
+    record = summary.holdings.find((h) => h.key === record.key) ?? record;
     return (
       <>
         <h3>
@@ -78,17 +79,38 @@ function Body({ kind, record }) {
         <Metrics
           rows={[
             ["Quantity", record.qty],
+            ["Last traded price", inr(record.price)],
+            [
+              "Previous close",
+              inr(record.previous),
+              "Prior session close from Upstox V3",
+            ],
+            [
+              "Session close",
+              inr(record.sessionBar?.close),
+              record.sessionBar?.time ??
+                "Available after the exchange closes and publishes a dated daily bar",
+            ],
             ["Gross average", inr(record.grossAvg)],
             ["With recorded fees", inr(record.avg)],
             ["FIFO basis", inr(record.invested)],
             ["Return", pct(record.returnPct)],
-            ["Weight", pct(record.weight)],
-            ["Volume", record.volume ?? "—"],
+            ["Weight", pct(record.weight).replace("+", "")],
+            [
+              "Volume",
+              record.volume?.toLocaleString("en-IN") ?? "—",
+              record.volumeTime
+                ? `As of ${new Date(record.volumeTime).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })} IST`
+                : undefined,
+            ],
           ]}
         />
         <p>
           {record.source || "No quote"}{" "}
-          {record.time && new Date(record.time).toLocaleString("en-IN")}
+          {record.time &&
+            new Date(record.time).toLocaleString("en-IN", {
+              timeZone: "Asia/Kolkata",
+            }) + " IST"}
         </p>
         {feed.configured ? (
           <Suspense fallback="Loading chart…">
@@ -111,6 +133,7 @@ function Body({ kind, record }) {
         </Button>
       </>
     );
+  }
   if (kind === "search") return <Find />;
   const notifications = feed.notice
     ? [feed.notice, ...book.notifications]
@@ -146,6 +169,7 @@ function Body({ kind, record }) {
   async function submit(event) {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(event.currentTarget));
+    if (kind === "alerts" && record?.id) fields.enabled = record.enabled;
     setBusy(true);
     setError("");
     try {
@@ -178,7 +202,11 @@ function Body({ kind, record }) {
       });
       if (result.errors.length) throw Error(result.errors[0].message);
       const entries = result.data.map((v, i) => {
-        const parsed = transaction.safeParse(v);
+        const parsed = transaction.safeParse(
+          Object.fromEntries(
+            Object.entries(v).filter(([, value]) => value.trim() !== ""),
+          ),
+        );
         if (!parsed.success)
           throw Error(`Row ${i + 2}: ${parsed.error.issues[0].message}`);
         return parsed.data;
@@ -258,7 +286,8 @@ function Fields({ kind, record }) {
       <input
         name={key}
         type={type}
-        step={type === "number" ? "0.01" : undefined}
+        step={key === "qty" ? "1" : type === "number" ? "0.01" : undefined}
+        min={key === "qty" ? 1 : undefined}
         required={required}
         defaultValue={record[key] ?? value}
       />
@@ -448,9 +477,11 @@ export function Find() {
           <button className="link" onClick={() => open("watch", m)}>
             Watch
           </button>
-          <button className="link" onClick={() => open("transactions", m)}>
-            Record
-          </button>
+          {!m.instrument.startsWith("NSE_INDEX|") && (
+            <button className="link" onClick={() => open("transactions", m)}>
+              Record
+            </button>
+          )}
         </div>
       ))}
       <Button onClick={() => open("watch", { symbol: q })}>
