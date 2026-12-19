@@ -6,6 +6,8 @@ import "./style.css";
 import "./workspace.css";
 import App from "./App";
 const client = new QueryClient();
+if (import.meta.env.PROD && "serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
 createRoot(document.getElementById("root")).render(
   <QueryClientProvider client={client}>
     <BrowserRouter>

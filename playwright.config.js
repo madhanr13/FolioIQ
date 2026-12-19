@@ -17,6 +17,7 @@ export default defineConfig({
         JWT_SECRET: crypto.randomUUID(),
         REGISTRATION: "true",
         NODE_ENV: "test",
+        UPSTOX_ANALYTICS_TOKEN: "",
       },
     },
     {

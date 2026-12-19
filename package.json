@@ -1,17 +1,21 @@
 {
   "name": "folioiq",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "type": "module",
   "scripts": {
-    "import:private":"node --env-file=.env server/import-private.js",
+    "import:private": "node --env-file=.env server/import-private.js",
     "setup": "node server/setup.js",
     "dev": "vite client",
     "start": "node --env-file-if-exists=.env server/server.js",
     "build": "vite build client",
     "test": "vitest run .test.js",
-    "lint": "eslint client/src server shared tests",
+    "lint": "eslint client/src client/public/sw.js api server shared tests",
     "e2e": "playwright test",
     "accept:market": "node tests/accept-market.js",
+    "test:production": "node tests/production.js",
     "format": "prettier --write client/src server shared tests"
   },
   "dependencies": {

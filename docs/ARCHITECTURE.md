@@ -34,7 +34,9 @@ Server evaluates thresholds on sampled fresh data, records a crossing and latch 
 
 ## Trust, operations and future work
 
-The server reads the Analytics Token only at startup. Replace it and restart to rotate. Responses expose configuration status, socket and session states, the latest exchange observation, freshness, an optional expiry timestamp, an active reminder and sanitized error text. Expiry comes from an operator-confirmed timestamp or an accepted token's `exp` claim. No estimate is made from restart time. Credentials are not written to MongoDB. Use managed secrets for hosted systems, restrict network access, exclude private inputs and secrets from artifacts, and use sibling TLS domains. Do not log bodies, headers, connection URLs or cookies.
+The server reads the Analytics Token only at startup. Replace it and restart to rotate. Responses expose configuration status, socket and session states, the latest exchange observation, freshness, an optional expiry timestamp, an active reminder and sanitized error text. Expiry comes from an operator-confirmed timestamp or an accepted token's `exp` claim. No estimate is made from restart time. Broker credentials are not written to MongoDB. Use managed secrets and exclude private inputs from artifacts. Do not log bodies, headers, connection URLs or cookies.
+
+Vercel serves the SPA and proxies allowlisted HTTP operations through `api/[route].js`. The host-only browser cookie stays first-party. Direct WSS uses a one-use ticket issued by the authenticated API and redeemed on the same Render instance within 30 seconds. The worker caches only the public offline page. See [deployment](DEPLOYMENT.md).
 
 Use one always-on server. Replicas need shared limits, Socket.IO coordination, feed ownership leases and singleton job execution. Health checks currently indicate process liveness; add database readiness, provider failure metrics, backups and restore drills before treating this as an unattended financial record.
 

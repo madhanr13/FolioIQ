@@ -1,5 +1,7 @@
 # FolioIQ engineering guide
 
+Production uses the Vercel `/api` gateway for first-party cookies and direct Render WSS with single-use tickets. Keep the gateway allowlist and SPA rewrites aligned with new routes. Cache only the public offline page. Run `npm run test:production` before delivery. Atlas transfers require separate explicit owner approval.
+
 Build an Indian investor's private, read-only portfolio intelligence tool. Prioritize traceability, arithmetic correctness, honest market status and speed of entry over feature count. Never execute broker orders or expose credentials. No LLM in the accounting path.
 
 ## Boundaries

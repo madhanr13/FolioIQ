@@ -1,8 +1,15 @@
 {
   "framework": null,
+  "installCommand": "npm ci",
+  "functions": { "api/*.js": { "maxDuration": 90 } },
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],
+  "rewrites": [
+    {
+      "source": "/:page(holdings|transactions|analytics|risk|simulator|journal|watchlist|settings|goals)",
+      "destination": "/index.html"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

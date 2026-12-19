@@ -20,6 +20,22 @@ const cookie = {
   secure: process.env.NODE_ENV === "production",
   path: "/",
 };
+export const registration = () =>
+  process.env.NODE_ENV !== "production" && process.env.REGISTRATION === "true";
+const scope = () =>
+  process.env.NODE_ENV === "production" ? { marketOwner: true } : {};
+const tickets = new Map();
+export function socketTicket(req, res) {
+  const ticket = nonce();
+  tickets.set(ticket, req.cookies.folio);
+  setTimeout(() => tickets.delete(ticket), 30000).unref();
+  res.json({ ticket });
+}
+export function redeem(ticket) {
+  const token = tickets.get(ticket);
+  tickets.delete(ticket);
+  return token;
+}
 export const nonce = () => randomBytes(32).toString("hex");
 export async function hashPassword(password) {
   const salt = nonce();
@@ -33,7 +49,7 @@ export async function verifyPassword(password, stored) {
 export async function authenticate(req, res) {
   const { email, password } = credentials.parse(req.body);
   const register = req.path.endsWith("register");
-  if (register && process.env.REGISTRATION !== "true")
+  if (register && !registration())
     return res.status(403).json({ error: "Registration disabled" });
   const session = nonce();
   let user;
@@ -44,10 +60,11 @@ export async function authenticate(req, res) {
       session,
     });
   } else {
-    user = await User.findOne({ email }).select("password");
+    user = await User.findOne({ email, ...scope() }).select("password");
     if (!(await verifyPassword(password, user?.password)))
       return res.status(401).json({ error: "Invalid credentials" });
-    await User.updateOne({ _id: user.id }, { session });
+    await User.updateOne({ _id: user.id, ...scope() }, { session });
+    req.app.locals.disconnect?.(user.id);
   }
   const token = jwt.sign({ sub: user.id, session }, process.env.JWT_SECRET, {
     expiresIn: "12h",
@@ -64,6 +81,7 @@ export async function identify(token) {
     return null;
   }
   const user = await User.findOne({
+    ...scope(),
     _id: payload.sub,
     session: payload.session,
   })
@@ -83,4 +101,5 @@ export async function logout(req, res) {
     { $unset: { session: 1 } },
   );
   res.clearCookie("folio", cookie).json({ ok: true });
+  req.app.locals.disconnect?.(req.user.session);
 }

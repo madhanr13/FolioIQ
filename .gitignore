@@ -20,6 +20,10 @@ private-screenshots/
 /dbpath/
 /dump/
 *.bson
+*.archive*
+*.dump*
+*.pfx
+.vercel/
 *.wt
 WiredTiger*
 mongod.lock

@@ -16,7 +16,7 @@ export default function SignIn({ session, expired }) {
   const { data, isError } = useQuery({
     queryKey: ["access"],
     queryFn: () => api("access"),
-    retry: false,
+    retry: 2,
   });
   async function submit(event) {
     event.preventDefault();
@@ -30,7 +30,11 @@ export default function SignIn({ session, expired }) {
       session(true);
       navigate("/");
     } catch (e) {
-      setError(e.message);
+      setError(
+        e.status
+          ? e.message
+          : "Cannot reach the server. Check your connection and retry.",
+      );
       setBusy(false);
     }
   }
@@ -113,6 +117,13 @@ export default function SignIn({ session, expired }) {
               </button>
             </span>
           </label>
+          {(!navigator.onLine || (!data && !isError)) && (
+            <p role="status">
+              {!navigator.onLine
+                ? "You’re offline. Reconnect to sign in."
+                : "Connecting securely… A cold start can take a minute."}
+            </p>
+          )}
           {(error || expired || isError) && (
             <p role="alert" className="down">
               {error ||

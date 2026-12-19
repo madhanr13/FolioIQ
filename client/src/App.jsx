@@ -272,6 +272,9 @@ function Loading() {
   return (
     <div className="loading">
       <img src="/logo.svg" alt="Loading portfolio" />
+      <p role="status">
+        Connecting to FolioIQ… A sleeping server may take a minute to start.
+      </p>
       <div />
     </div>
   );
@@ -292,14 +295,14 @@ export default function App() {
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, [open]);
-  if (state.loading) return <Loading />;
+  if (state.loading && state.online) return <Loading />;
   if (!state.signedIn || state.error?.status === 401)
     return <SignIn session={state.session} expired={!!state.error} />;
   if (!state.book)
     return (
       <main>
         <Brand />
-        <h1>Portfolio unavailable</h1>
+        <h1>{state.online ? "Portfolio unavailable" : "You’re offline"}</h1>
         <Button onClick={() => state.refresh()}>Retry</Button>
       </main>
     );

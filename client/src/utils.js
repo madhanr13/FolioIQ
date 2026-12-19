@@ -31,7 +31,9 @@ export const colors = [
 ];
 export const apiBase = import.meta.env.VITE_API_URL || "";
 export async function api(path, body, method = body ? "POST" : "GET") {
-  const response = await fetch(`${apiBase}/api/${path}`, {
+  const response = await fetch(`/api/${path}`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(95000),
     method,
     credentials: "include",
     headers: body ? { "Content-Type": "application/json" } : {},

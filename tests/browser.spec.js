@@ -238,30 +238,50 @@ test("authenticated themes, navigation, simulator and mobile layout", async ({
   await page.getByLabel("Execution price").fill("999");
   await expect(page.getByText("New average")).toBeVisible();
   await expect(page.getByText("₹829.83")).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of [
-    "Overview",
-    "Holdings",
-    "Transactions",
-    "Watchlist",
-    "Analytics",
-    "Risk analyser",
-    "Simulator",
-    "Trading journal",
-    "Goals",
-    "Settings",
-  ]) {
-    await button("Open navigation").click();
-    await page.getByRole("navigation").getByText(name, { exact: true }).click();
-    await expect(page.locator("h1")).toContainText(
-      name === "Overview" ? "Portfolio overview" : name,
-    );
-    await expect(page.locator("main .panel").first()).toBeVisible();
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-      name,
-    ).toBeLessThanOrEqual(390);
-    if (name === "Overview") await page.screenshot({ path: "docs/mobile.png" });
+  test.setTimeout(120000);
+  for (const width of [360, 390, 430, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width === 430 || width === 768) await button("Toggle theme").click();
+    for (const name of [
+      "Overview",
+      "Holdings",
+      "Transactions",
+      "Watchlist",
+      "Analytics",
+      "Risk analyser",
+      "Simulator",
+      "Trading journal",
+      "Goals",
+      "Settings",
+    ]) {
+      await button("Open navigation").click();
+      await page
+        .getByRole("navigation")
+        .getByText(name, { exact: true })
+        .click();
+      await expect(page.locator("h1")).toContainText(
+        name === "Overview" ? "Portfolio overview" : name,
+      );
+      await expect(page.locator("main .panel").first()).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        name,
+      ).toBeLessThanOrEqual(width);
+      if (name === "Overview")
+        await page.screenshot({
+          path: width === 390 ? "docs/mobile.png" : `docs/mobile-${width}.png`,
+          animations: "disabled",
+        });
+      if (name === "Transactions") {
+        await button("Add transaction").click();
+        expect(
+          await page
+            .locator("dialog")
+            .evaluate((d) => d.scrollWidth <= d.clientWidth),
+        ).toBeTruthy();
+        await button("Close").click();
+      }
+    }
   }
 });
 test("register, login, persist a purchase, edit and watch", async ({

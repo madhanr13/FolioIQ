@@ -78,6 +78,26 @@ it("persists a ledger through edit, concurrent conflict, relogin and deletion", 
   expect(deleted.summary.invested).toBe(0);
   expect(deleted.book.audit).toHaveLength(3);
 }, 15000);
+it("fails closed in production even with registration enabled", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    const prod = request(createApp(origin));
+    await prod.get("/api/access").expect({ registration: false });
+    await prod
+      .post("/api/register")
+      .set("Origin", origin)
+      .send(credentials)
+      .expect(403);
+    await prod
+      .post("/api/login")
+      .set("Origin", origin)
+      .send(credentials)
+      .expect(401);
+    await prod.get("/ready").expect(503);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 it("normalizes provider quotes and surfaces throttling", async () => {
   const mock = vi
     .fn()

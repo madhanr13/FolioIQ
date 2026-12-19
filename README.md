@@ -94,7 +94,7 @@ Tests require local MongoDB on 27017. Integration tests create and drop a random
 
 ## Deployment
 
-Use sibling HTTPS domains such as `app.example.com` and `api.example.com` so SameSite cookies work. Import the repository root on Vercel (`vercel.json`), set `VITE_API_URL` and rebuild. Create a Render Web Service from `render.yaml`, choose always-on hosting for monitoring, configure backend environment variables and Atlas network access, and attach the API domain. Confirm one trusted proxy hop or adapt Express before exposing it. Enable registration only during controlled onboarding. Verify `/health`, cookies, WebSocket upgrades and Settings after DNS/TLS setup. Local setup does not publish your database or deploy the application.
+Follow [the deployment runbook](docs/DEPLOYMENT.md) for Atlas migration, Vercel Hobby and Render Free. Set both `API_ORIGIN` (first-party HTTP gateway) and `VITE_API_URL` (direct ticket-authenticated WSS) to the Render HTTPS origin on Vercel. Production requires the migrated owner and disables registration. Sleeping services can miss alerts and closing observations. Run `npm run test:production` with Node 24, OpenSSL, Chromium and a local MongoDB to exercise the deployment boundary locally.
 
 ## Scope and next steps
 

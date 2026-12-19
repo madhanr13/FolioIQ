@@ -346,7 +346,11 @@ async function snapshot(owner, f) {
 export async function runJobs(emit) {
   if (!configured) return;
   let owner = await User.findOne({ marketOwner: true }).lean();
-  if (!owner && (await User.countDocuments()) === 1)
+  if (
+    process.env.NODE_ENV !== "production" &&
+    !owner &&
+    (await User.countDocuments()) === 1
+  )
     owner = await User.findOneAndUpdate(
       {},
       { $set: { marketOwner: true } },

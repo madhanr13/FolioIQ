@@ -69,6 +69,10 @@ export default function Settings() {
           ))}
         </dl>
         <p>
+          Monitoring runs only while the backend is awake. Free hosting may
+          pause alerts and snapshots when idle.
+        </p>
+        <p>
           Use the Analytics tab in Upstox Developer Apps to generate or replace
           your token. Store it only in the server environment. Expiry reminders
           appear at 30, 7 and 1 day when the expiration time is known.

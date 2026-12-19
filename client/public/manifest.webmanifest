@@ -1,0 +1,9 @@
+{
+ "name":"FolioIQ","short_name":"FolioIQ","start_url":"/","scope":"/","display":"standalone",
+ "theme_color":"#132546","background_color":"#ffffff",
+ "icons":[
+ {"src":"/icon-192.png","sizes":"192x192","type":"image/png"},
+ {"src":"/icon-512.png","sizes":"512x512","type":"image/png"},
+ {"src":"/maskable.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+ ]
+}
